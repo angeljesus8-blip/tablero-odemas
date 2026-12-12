@@ -716,8 +716,51 @@ const PKEY = 'odemas_pending';   // solo se LEE, para el rescate del final
 
 /* Fotos: se comprimen y se mandan a Drive (vía Apps Script). Se guardan en memoria
    (no en localStorage) por id; se suben con la captura y se borran al subir. */
-let lastPhoto = null;          // dataURL de la última foto procesada
-const photoMap = {};           // id -> dataURL pendiente de subir
+/* `lastPhoto` es la PROMESA de la foto comprimida, no la foto (11-dic-2026).
+   Antes se asignaba al terminar de comprimir: un «Agregar» tocado mientras
+   tanto guardaba la venta sin foto, y la foto, al llegar, se quedaba esperando
+   a la captura SIGUIENTE. Ahora queda puesta en el mismo instante en que se
+   elige la foto, y nunca rechaza: si no se pudo comprimir, resuelve null. */
+let lastPhoto = null;          // promesa del dataURL de la foto de ESTA captura
+const photoMap = {};           // id -> promesa del dataURL pendiente de subir
+/* Lo que leyó la foto: la serie y el producto que puso. Sirve para notar que la
+   serie que se va a guardar ya no es la de la foto (ver `serieDistinta_`). */
+let _lecturaFoto = null;
+let _fotoGen = 0;              // sube con cada foto nueva o soltada
+let _serieDistintaOk = false;  // el asesor ya confirmó que es el mismo producto
+/* La foto y lo que leyó son de UNA captura. «Escribir a mano», «‹», «Agregar»
+   y una foto nueva empiezan otra, así que la sueltan. Sin esto, una foto que se
+   tomó y se abandonó con «‹» se guardaba con la venta siguiente escrita a mano,
+   y una lectura que llegaba tarde rellenaba la ficha de otra venta. */
+function soltarFoto_(){
+  lastPhoto = null; _lecturaFoto = null; _serieDistintaOk = false; _fotoGen++;
+}
+/* Serie comparable: sin espacios ni separadores, en mayúsculas. */
+function normSerie_(s){ return String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); }
+/* ¿La serie que se va a guardar es OTRA que la que leyó la foto?
+
+   9-dic-2026, 1217: se tomó la foto de unos FreeBuds y, en la misma ficha, se
+   tecleó la serie de una MatePad. Se guardó la MatePad con producto, precio y
+   foto de FreeBuds, y el inventario descontó unos audífonos que seguían en la
+   tienda. Nada avisó: la serie escrita a mano manda sobre la leída, y el
+   producto lo sigue poniendo la foto.
+
+   Hasta 2 caracteres de diferencia NO cuentan: es el asesor corrigiendo al OCR
+   (una S leída como 5). Dos productos distintos difieren en casi toda la serie. */
+function serieDistinta_(escrita, leida){
+  const a = normSerie_(escrita), b = normSerie_(leida);
+  if(!a || !b || a === b) return false;
+  let prev = [];
+  for(let j = 0; j <= b.length; j++) prev[j] = j;
+  for(let i = 1; i <= a.length; i++){
+    const cur = [i];
+    for(let j = 1; j <= b.length; j++){
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    prev = cur;
+  }
+  return prev[b.length] > 2;
+}
 async function compressImage(file, maxDim=1280, quality=0.6){
   const bmp = await createImageBitmap(file);
   let w = bmp.width, h = bmp.height;
@@ -823,13 +866,26 @@ async function _sbInsertar(cuerpo){
        veces días: metida en el cuerpo viajaría una copia del token por cada
        venta pendiente, y si el token se cambia, esas ventas ya no entrarían
        nunca. Puesta al enviar, siempre sale la de la sesión de ahora. */
+    /* Se cuentan los envíos para distinguir un reintento de una repetida.
+       `_nueva` y `_envios` son de la cola y no van a la RPC: PostgREST
+       rechazaría la llamada entera por un parámetro que la función no tiene. */
+    cuerpo._envios = (cuerpo._envios || 0) + 1; saveSbPend();
+    const envio = Object.assign({}, cuerpo, { p_token: GAS_TOKEN });
+    delete envio._nueva; delete envio._envios;
     const r = await fetch(SB_URL_CS + '/rest/v1/rpc/venta_guardar', {
       method:'POST',
       headers:{ apikey:SB_KEY_CS, Authorization:'Bearer '+SB_KEY_CS, 'Content-Type':'application/json' },
-      body: JSON.stringify(Object.assign({}, cuerpo, { p_token: GAS_TOKEN }))
+      body: JSON.stringify(envio)
     });
     const d = await r.json();
-    if(d && d.ok === true) return true;
+    /* `duplicada` = «ya había una venta de esa serie hoy», y el servidor
+       responde ok para que reintentar sea seguro (supabase_venta_guardar.sql).
+       En un reintento es la nuestra —llegó y se perdió la respuesta— y no hay
+       nada que decir. En el PRIMER envío de una captura nueva no puede ser la
+       nuestra: es otra captura con la misma serie, y ésta NO se guardó.
+       Hasta el 11-dic-2026 las dos se tomaban por «ok» y el asesor veía
+       «Agregada ✓» de una venta que no existía. */
+    if(d && d.ok === true) return (d.duplicada === true && cuerpo._nueva === true && cuerpo._envios === 1) ? 'repetida' : true;
     // 'sin serie' no se arregla reintentando: se anota y se deja ir.
     if(d && d.error === 'sin serie'){ window._sbFallos.push({ serie:cuerpo.p_serie, motivo:'sin serie' }); return true; }
     window._sbFallos.push({ serie:cuerpo.p_serie, motivo:(d && d.error) || ('HTTP '+r.status) });
@@ -887,7 +943,8 @@ async function flushSupabase(){
   try{
     while(sbPend.length){
       const cuerpo = sbPend[0];
-      if(!(await _sbInsertar(cuerpo))) break;      // sigue sin poder: se conserva
+      const res = await _sbInsertar(cuerpo);
+      if(!res) break;      // sigue sin poder: se conserva
       /* La foto se agarra ANTES de sacar la venta de la cola y se sube sin
          await: una foto que no sube es una molestia —esa caja no se podrá
          cotejar—, una venta que espera por ella es dinero que no se cuenta. */
@@ -895,7 +952,9 @@ async function flushSupabase(){
       const foto = (id && photoMap[id]) ? photoMap[id] : null;
       if(foto) delete photoMap[id];
       sbPend.shift(); saveSbPend();
-      if(foto) subirFoto(id, foto);
+      // Repetida: la venta no se guardó, así que su foto tampoco se sube (quedaría suelta).
+      if(res === 'repetida') ventaRepetida_(cuerpo);
+      else if(foto) Promise.resolve(foto).then(function(dataUrl){ if(dataUrl) subirFoto(id, dataUrl); });
       avisoPendientes(sbPend.length ? sbPend.length + ' venta(s) por guardar…' : '');
     }
     if(sbPend.length){
@@ -1320,10 +1379,21 @@ $('btnAdd').onclick = () => {
   /* Con el modal del seguro abierto, un segundo «Agregar» (Enter otra vez en
      el campo de serie, o doble toque) pisaba `_pendingVenta` y tiraba la foto
      de la primera (22-sep-2026). La venta ya está esperando su respuesta. */
-  if($('modalSeguro').classList.contains('show')) return;
+  if($('modalSeguro').classList.contains('show') || $('modalAviso').classList.contains('show')) return;
   const serie = $('serie').value.trim();
   if(!serie){ toast('Falta el número de serie', 'warn'); $('serie').focus(); return; }
   if(!currentVend){ toast('Selecciona tu nombre', 'warn'); showGate(); return; }
+  /* Antes de abrir el seguro, dos cosas que guardarían mal la venta sin que
+     nada lo dijera (11-dic-2026):
+       · la misma serie ya capturada hoy desde este teléfono: el servidor
+         descartaría ésta respondiendo «ok» (ver `_sbInsertar`);
+       · la serie no es la que leyó la foto: producto y precio serían de otro
+         equipo (ver `serieDistinta_`). */
+  const previa = items.find(i => i.fecha === hoyStr() && normSerie_(i.serie) === normSerie_(serie));
+  if(previa){ avisoRepetida_(serie, previa, false); return; }
+  if(_lecturaFoto && !_serieDistintaOk && serieDistinta_(serie, _lecturaFoto.serie)){
+    avisoSerieDistinta_(serie, _lecturaFoto); return;
+  }
   const d = new Date();
   // Captura todo ahora; el seguro se define en el modal
   _pendingVenta = {
@@ -1339,13 +1409,78 @@ $('btnAdd').onclick = () => {
     exhibicion: $('exhChk').checked === true,
     _foto: lastPhoto
   };
-  lastPhoto = null;
+  soltarFoto_();   // la foto y lo que leyó ya son de esta venta
   /* Nadie con foco al abrir: con el foco en el campo de serie (o en un botón
      del modal) un Enter elegiría por el asesor. El seguro se registra solo con
      un toque sobre la respuesta. */
   try{ if(document.activeElement && document.activeElement.blur) document.activeElement.blur(); }catch(e){ /* sin foco que quitar: da igual, el modal abre igual */ }
   $('modalSeguro').classList.add('show');
 };
+
+/* ── Avisos antes de guardar (11-dic-2026) ─────────────────────────────── */
+function cerrarAviso_(){ $('modalAviso').classList.remove('show'); }
+function abrirAviso_(titulo, html, botones){
+  $('avTit').textContent = titulo;
+  $('avTxt').innerHTML = html;
+  $('avBtns').innerHTML = botones;
+  try{ if(document.activeElement && document.activeElement.blur) document.activeElement.blur(); }catch(e){ /* sin foco que quitar: el aviso abre igual */ }
+  $('modalAviso').classList.add('show');
+}
+
+/* La serie escrita no es la que leyó la foto (ver `serieDistinta_`). Sin
+   botón por defecto ni Enter: tiene que leerse. */
+function avisoSerieDistinta_(serie, lf){
+  abrirAviso_('¿Es el mismo producto?',
+    'La foto leyó la serie <b>' + esc(lf.serie) + '</b>' +
+    (lf.desc ? ' de <b>' + esc(lf.desc) + '</b>' : '') +
+    ', y vas a guardar la serie <b>' + esc(serie) + '</b>.<br>' +
+    'El producto y el precio son los que puso la foto.',
+    '<button type="button" class="btn-sin-seg" id="avOtraFoto" onclick="avisoSerieOtraFoto()">No · empezar con otra foto</button>' +
+    '<button type="button" class="btn-con-seg2" id="avSigue" onclick="avisoSerieSigue()">Sí, es el mismo producto</button>');
+}
+window.avisoSerieSigue = function(){
+  cerrarAviso_();
+  _serieDistintaOk = true;
+  $('btnAdd').onclick();
+};
+/* Otro producto: la ficha entera es de la foto vieja, así que se vacía. Dejar
+   la serie escrita haría que la foto nueva no la reemplazara (processImage no
+   pisa lo tecleado) y se repetiría lo mismo. */
+window.avisoSerieOtraFoto = function(){
+  cerrarAviso_();
+  ['serie','sku','precio','desc'].forEach(f=> $(f).value='');
+  pintarNombreCS();
+  tirarBorrador();
+  setRecon(true); setPromo(false);
+  refrescarExhibicion('');
+  soltarFoto_();
+  irPaso(1);
+};
+
+/* La misma serie ya tiene venta hoy. `yaEnviada`: lo dijo el servidor después
+   de guardarla aquí (ver `ventaRepetida_`); si no, se cazó antes de guardar. */
+function avisoRepetida_(serie, previa, yaEnviada){
+  abrirAviso_('Esta serie ya se capturó hoy',
+    'La serie <b>' + esc(serie) + '</b> ' +
+    (previa ? 'ya se capturó hoy a las <b>' + esc(previa.hora || '') + '</b>' +
+              (previa.desc ? ' como <b>' + esc(previa.desc) + '</b>' : '') + '.'
+            : 'ya tiene una venta hoy, capturada desde otro teléfono o antes.') +
+    '<br><b>' + (yaEnviada ? 'Esta captura NO se guardó.' : 'No se guarda otra vez.') + '</b><br>' +
+    'Si es otro equipo, revisa la serie. Si la venta anterior está mal, corrígela en «Ventas del día».',
+    '<button type="button" class="btn-sin-seg" id="avEntendido" onclick="cerrarAviso_()">Entendido</button>');
+}
+window.cerrarAviso_ = cerrarAviso_;
+
+/* El servidor descartó la captura por repetida (ver `_sbInsertar`). Sale de la
+   lista de hoy y de la venta abierta: ahí diría que se guardó y no existe. */
+function ventaRepetida_(cuerpo){
+  const id = cuerpo.p_captura_id;
+  const it = items.find(i => i.id === id);
+  items = items.filter(i => i.id !== id); save(); render();
+  if(_venta && it && it.grupo === _venta.id && _venta.n > 0){ _venta.n--; guardarVentaAbierta(); }
+  const previa = items.find(i => i.fecha === cuerpo.p_fecha && normSerie_(i.serie) === normSerie_(cuerpo.p_serie));
+  avisoRepetida_(cuerpo.p_serie, previa || null, true);
+}
 
 window.finalizarVenta = function(conSeguro){
   $('modalSeguro').classList.remove('show');
@@ -1378,7 +1513,9 @@ window.finalizarVenta = function(conSeguro){
      stock, el Assurant y las comisiones—; la del Sheet queda de respaldo
      mientras dure la doble escritura, y es lo que se borrará en la fase 6. */
   if(_venta){ _venta.n = (_venta.n || 0) + 1; _venta.vend = item.vend; guardarVentaAbierta(); }
-  sbPend.push(_sbCuerpo(pend)); saveSbPend(); flushSupabase();
+  // `_nueva`: ver `_sbInsertar`, decide si «duplicada» es un reintento u otra captura.
+  const cuerpoSb = _sbCuerpo(pend); cuerpoSb._nueva = true;
+  sbPend.push(cuerpoSb); saveSbPend(); flushSupabase();
   render();
   ['serie','sku','precio','desc'].forEach(f=> $(f).value='');
   pintarNombreCS();
@@ -1708,7 +1845,13 @@ async function ocrTexto(lienzo){
 async function processImage(file){
   toast('Procesando foto…');
   setRecon(true); setPromo(false);   // limpia avisos de la foto anterior
-  try{ lastPhoto = await compressImage(file); }catch(e){ lastPhoto = null; }   // guarda la foto para subirla
+  soltarFoto_();                     // lo de la foto anterior ya no es de esta captura
+  const gen = _fotoGen;
+  // Puesta YA (ver `lastPhoto`), y se espera igual que antes para no comprimir
+  // y leer a la vez en un teléfono justo de memoria.
+  const foto = lastPhoto = Promise.resolve().then(function(){ return compressImage(file); })
+    .catch(function(){ return null; });   // sin foto la venta se guarda igual
+  await foto;
 
   const r = await LECTOR.leerEtiqueta(file, {
     detectores: [ window.ZXingBD, (('BarcodeDetector' in window) ? window.BarcodeDetector : null) ].filter(Boolean),
@@ -1734,6 +1877,10 @@ async function processImage(file){
     }catch(e){ /* nada */ }
   }
 
+  /* Llegó tarde: mientras se leía se tomó otra foto, se volvió con «‹» o ya
+     se tocó «Agregar». Rellenar ahora pondría ESTE producto en otra captura. */
+  if(gen !== _fotoGen) return;
+
   if(r.upc) aplicarUpc(r.upc);
 
   /* ⚠️ NO SE PISA LO QUE EL ASESOR YA ESCRIBIÓ. El paso 2 aparece en cuanto
@@ -1742,6 +1889,10 @@ async function processImage(file){
      Antes se miraba la casilla ANTES de leer y se escribía DESPUÉS, sin
      volver a mirar: lo tecleado se perdía sin que nada lo dijera. */
   if(r.serie && !$('serie').value.trim()) $('serie').value = r.serie;
+  /* Lo que leyó ESTA foto, para compararlo al guardar. Sin serie leída no hay
+     contra qué comparar y no se avisa nada. */
+  if(r.serie) _lecturaFoto = { serie: String(r.serie).trim().toUpperCase(),
+                               desc: $('desc').value.trim(), sku: $('sku').value.trim() };
 
   const okSerie = !!$('serie').value.trim();
   const okProd  = !!$('sku').value.trim();
@@ -1825,8 +1976,9 @@ $('fileGal').onchange = e => {
 };
 /* Escribir a mano no es el camino raro: es el que queda cuando el código está
    rayado, y antes había que adivinar que se podía tocar el campo directamente. */
-$('btnMano').onclick = () => irPaso(2);
-$('btnVolver1').onclick = () => irPaso(1);
+// Los dos empiezan otra captura: la foto que hubiera ya no es de ella.
+$('btnMano').onclick = () => { soltarFoto_(); irPaso(2); };
+$('btnVolver1').onclick = () => { soltarFoto_(); irPaso(1); };
 
 /* El estado de arranque se fija AQUÍ y no con un `style="display:none"` en el
    marcado. Parece lo mismo y no lo es: el atributo se borra sin querer al
@@ -2313,12 +2465,17 @@ window.borrarVentaDia = async function(i){
 
    Sirve para lo que Ángel dijo el 7-ago: cuando una serie no cuadra o hay un
    reclamo, poder ver la caja que se capturó. */
+/* Cuál es la ventana de foto que hay AHORA. Sube al cerrar y al abrir otra. */
+let _fotoVista = 0;
 function cerrarFoto(){
+  _fotoVista++;
   const m = document.getElementById('fotoModal');
   if(m) m.remove();
 }
 
 async function verFoto(capturaId, serie){
+  cerrarFoto();                        // nunca dos ventanas con el mismo id
+  const yo = _fotoVista;
   let m = document.createElement('div');
   m.id = 'fotoModal';
   m.className = 'foto-modal';
@@ -2331,6 +2488,10 @@ async function verFoto(capturaId, serie){
 
   const d = await sbCallCS('venta_foto_leer',
                            { p_token: GAS_TOKEN, p_captura_id: String(capturaId) }, 15000);
+  /* Mientras llegaba se cerró, o se abrió la de otra venta. `fotoCuerpo` es el
+     mismo id en todas las ventanas, así que buscarlo encontraba la NUEVA y le
+     pintaba esta foto: la foto de una venta bajo la serie de otra (11-dic-2026). */
+  if(yo !== _fotoVista) return;
   const c = document.getElementById('fotoCuerpo');
   if(!c) return;                       // lo cerró antes de que llegara
   if(!d || d.ok !== true){
@@ -2892,6 +3053,17 @@ refreshEolVenta(); // trae los EOL con 50% activo (solo exhibición)
       <button type="button" class="btn-con-seg2" id="segSi2" onclick="finalizarVenta(true)">🛡️ Sí · 2 años</button>
       <button type="button" class="btn-sin-seg" id="segNo" onclick="finalizarVenta(false)">Sin seguro</button>
     </div>
+  </div>
+</div>
+
+<!-- Avisos que detienen una captura antes de que se guarde mal (11-dic-2026).
+     Modal y no toast: el toast dura 1,6 s y estos piden leer y decidir.
+     Lo llenan `avisoSerieDistinta_` y `avisoRepetida_`. -->
+<div id="modalAviso" class="modal-seg" role="alertdialog" aria-labelledby="avTit">
+  <div class="modal-seg-box">
+    <h2 class="modal-seg-h" id="avTit"></h2>
+    <p class="modal-seg-q" id="avTxt"></p>
+    <div class="modal-seg-btns mt14" id="avBtns"></div>
   </div>
 </div>
 
