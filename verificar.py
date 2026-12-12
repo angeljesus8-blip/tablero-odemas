@@ -1137,7 +1137,7 @@ def r_pruebas():
                'venta_borrar.js', 'venta_quien.js', 'pantalla_390.js',
                'nombres_cliente.js', 'captura_nombres_seguro.js',
                'horario_hoy.js', 'horario_sesion_ajena.js', 'equipo_bajas.js', 'cea_precio_lista.js',
-               'cea_muestras_verdes.js',
+               'cea_varias_vigencias.js', 'cea_revision.js', 'cea_varias_promos.js', 'cea_muestras_verdes.js',
                'recarga_en_su_sitio.js', 'candado_token.js', 'login_limite.js', 'cambio_clave.js',
                'eol_cache.js', 'captura_promos_vacias.js', 'captura_foto_serie.js')
 

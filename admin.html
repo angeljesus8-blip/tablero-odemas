@@ -312,6 +312,10 @@ body { font-family:'Montserrat',sans-serif; background:var(--fondo); color:var(-
       <div class="filebox" id="fboxPromos" onclick="document.getElementById('filePromos').click()">
         <div class="ph" id="fphPromos">📄 Toca para elegir el PDF o Excel del CEA</div>
       </div>
+      <!-- Revisión del lector: dónde dudó, con el SKU. Con dudas, subir pide
+           marcar «Ya lo comparé con el PDF». Lo llena _revPromosPintar(). -->
+      <div id="revPromos" style="display:none;margin-top:12px"></div>
+      <div id="encPromos" style="display:none;margin-top:12px;padding:10px 12px;border-left:4px solid var(--info);background:var(--info-bg);border-radius:8px;font-size:13px;line-height:1.45"></div>
       <!-- Vigencia: se precarga con la del PDF y se puede corregir. Un CEA de
            lanzamiento no trae fecha de fin, y sin fecha de fin la base no
            guarda NADA — antes se subían las filas y se perdían en silencio. -->
@@ -1600,7 +1604,9 @@ function _ceaPrecios(px,etiqueta){
   if(pr&&pp&&pr===pp) pp=null;
   if(!pr) pr=lista.find(p=>p!==pp)||null;
   if(!pp&&lista.length>1) pp=lista.slice().reverse().find(p=>p!==pr)||null;
+  let adiv=false;
   if(pr&&pp&&_ceaNum(pp.v)>=_ceaNum(pr.v)){
+    adiv=true;
     /* Si el precio a cobrar salió mayor o igual al regular, la lectura de
        columnas falló: se toman el más caro y el más barato del renglón, que
        es lo menos malo que puede pasar sin cobrarle de más al cliente. */
@@ -1608,7 +1614,9 @@ function _ceaPrecios(px,etiqueta){
     pr=ord[0]; pp=ord[ord.length-1];
     if(pr===pp) pp=null;
   }
-  return {pr:pr?pr.v:'', pp:pp?pp.v:''};
+  /* `adiv`: la lectura de columnas no cuadró y se tomó el más caro y el más
+     barato. Puede ser correcto, pero es una adivinanza: la revisión lo dice. */
+  return {pr:pr?pr.v:'', pp:pp?pp.v:'', adiv:adiv};
 }
 
 /* Descompone un renglón de tabla. Devuelve el estatus tal como venía escrito
@@ -1637,7 +1645,7 @@ function _ceaFila(fila,etiqueta){
   if(!desc) return null;
 
   const p=_ceaPrecios(px,etiqueta);
-  return {sku:toks[0].t,desc:desc,pr:p.pr,pp:p.pp,estTok:iEst>=0?cuerpo[iEst].t:'',marcas:marcas,px:px};
+  return {sku:toks[0].t,desc:desc,pr:p.pr,pp:p.pp,estTok:iEst>=0?cuerpo[iEst].t:'',marcas:marcas,px:px,adiv:p.adiv};
 }
 
 function _ceaVigencia(flat){
@@ -1649,18 +1657,24 @@ function _ceaVigencia(flat){
      dato escrito de tres maneras. Se exige que el mes exista de verdad para
      no fabricar un enero con cualquier palabra que caiga en ese lugar. */
   let vm=null,mv;
-  const reVig=/vigen\w*\D{0,40}?(\d\s*\d?)\s*(?:de\s+[A-Za-záéíóúÁÉÍÓÚ]+\s+)?al\s+(\d\s*\d?)\s*(?:de\s+)?([A-Za-záéíóúÁÉÍÓÚ]{4,})\s+(?:de[l]?\s+)?(\d{4})/gi;
-  while((mv=reVig.exec(flat))){ if(MESES_P[mv[3].toLowerCase()]){ vm=mv; break; } }
+  /* Grupos: 1 día de inicio · 2 MES de inicio (opcional) · 3 día de fin ·
+     4 mes de fin · 5 año. El mes de inicio se captura desde el 11-dic-2026:
+     antes se tragaba sin guardarlo, y «28 de noviembre al 5 de diciembre»
+     salía del 28-DIC al 5-dic —inicio después del fin, la promo nunca vigente. */
+  const reVig=/vigen\w*\D{0,40}?(\d\s*\d?)\s*(?:de\s+([A-Za-záéíóúÁÉÍÓÚ]+)\s+)?al\s+(\d\s*\d?)\s*(?:de\s+)?([A-Za-záéíóúÁÉÍÓÚ]{4,})\s+(?:de[l]?\s+)?(\d\s*\d\s*\d\s*\d)/gi;
+  while((mv=reVig.exec(flat))){ if(MESES_P[mv[4].toLowerCase()]){ vm=mv; break; } }
   if(vm){
-    const mes=MESES_P[vm[3].toLowerCase()],y=+vm[4];
-    d1=isoP(y,mes,+ds(vm[1])); d2=isoP(y,mes,+ds(vm[2]));
-    vig=ds(vm[1])+' al '+ds(vm[2])+' de '+vm[3].toLowerCase()+' '+vm[4];
+    const mes=MESES_P[vm[4].toLowerCase()],y=+ds(vm[5]);
+    const mes1=(vm[2]&&MESES_P[vm[2].toLowerCase()])||mes;
+    /* Un mes de inicio mayor que el de fin es el año anterior: 28-dic al 4-ene. */
+    d1=isoP(mes1>mes?y-1:y,mes1,+ds(vm[1])); d2=isoP(y,mes,+ds(vm[3]));
+    vig=ds(vm[1])+(mes1!==mes?' de '+vm[2].toLowerCase():'')+' al '+ds(vm[3])+' de '+vm[4].toLowerCase()+' '+ds(vm[5]);
   }
   let eolD1=d1;
   const em=flat.match(/EOL[^.]{0,60}?a partir del\s+(\d\s*\d?)\s+de\s+([A-Za-záéíóúÁÉÍÓÚ]+)/i);
   if(em&&vm){
-    const mes2=MESES_P[em[2].toLowerCase()]||MESES_P[vm[3].toLowerCase()]||1;
-    eolD1=isoP(+vm[4],mes2,+ds(em[1]));
+    const mes2=MESES_P[em[2].toLowerCase()]||MESES_P[vm[4].toLowerCase()]||1;
+    eolD1=isoP(+ds(vm[5]),mes2,+ds(em[1]));
   }
 
   /* Un CEA de LANZAMIENTO no trae "Vigencia: X al Y" — no la trae porque el
@@ -1697,6 +1711,111 @@ function _ceaVigencia(flat){
     }
   }
   return {d1:d1,d2:d2,vig:vig,eolD1:eolD1};
+}
+
+/* ── Un CEA con VARIAS vigencias (11-dic-2026) ─────────────────────────────
+   El CEA HUAWEI 318 PROMOCIONES DICIEMBRE 2026 trae tres tablas, cada una con
+   su propio «Vigencia:» encima:
+
+     Vigencia: del 2 al 10 de diciembre    → 18 relojes
+     Vigencia: del 2 al 24 de diciembre    → MateBook D16
+     Vigencia: del 2 al 26 de diciembre    → 5 Watch 5 / Watch Kid
+
+   `_ceaVigencia(flat)` toma la PRIMERA y se la pegaba a todos: el MateBook y
+   los Watch 5 vencían el 10 y desde el 11 la app los cobraba a precio regular.
+
+   Aquí se buscan TODAS, renglón por renglón, con su lugar en el documento; a
+   cada SKU le toca la última que tenga arriba (orden de lectura: página y
+   renglón). Se usa el mismo `_ceaVigencia` sobre el renglón —y el siguiente,
+   por si la frase viene partida—, y sólo cuenta si trae inicio Y fin. */
+function _ceaBloquesVig(filas){
+  const out=[];
+  for(let i=0;i<filas.length;i++){
+    const t=_ceaTexto(filas[i]);
+    if(!/vigen/i.test(t)) continue;
+    let v=_ceaVigencia(t.replace(/\s+/g,' '));
+    if(!v.d2&&i+1<filas.length) v=_ceaVigencia((t+' '+_ceaTexto(filas[i+1])).replace(/\s+/g,' '));
+    if(v.d1&&v.d2) out.push({i:i,d1:v.d1,d2:v.d2,vig:v.vig});
+  }
+  return out;
+}
+
+/* La fecha del comunicado, de su encabezado: «2 de diciembre de 2026». El
+   día no puede venir pegado a otra cifra: el 318 abre con «Docusign Envelope
+   ID: …5F23 2 de diciembre», y sin ese freno se leía «3 2» = día 32. */
+function _ceaFechaDoc(flat){
+  const m=flat.slice(0,400).match(/(?:^|[^\w])(\d{1,2})\s+de\s+([A-Za-záéíóúÁÉÍÓÚ]{4,})\s+(?:de[l]?\s+)?(\d{4})/);
+  if(!m||!MESES_P[m[2].toLowerCase()]) return '';
+  return isoP(+m[3],MESES_P[m[2].toLowerCase()],+m[1]);
+}
+
+/* ── Revisión del lector (11-dic-2026) ──────────────────────────────────────
+   El lector se ha equivocado callado varias veces (CEA 257, 265, 269, 273,
+   283, 318): leyó algo que se veía bien y no lo era. Esto no lee mejor: dice
+   DÓNDE dudó, con el SKU, para que el gerente lo compare con el papel.
+
+   Cada señal se midió contra los 8 CEA reales (223, 265, 267, 269, 273, 282,
+   283, 318) y ninguna salta en falso: un aviso que sale siempre deja de
+   leerse. Devuelve [{sku, txt}] — sku '' cuando es del documento entero. */
+const _CEA_CAB_CONOCIDAS=/^(SKU|C[OÓ]DIGO|DESCRIPCI[OÓ]N|ART[IÍ]CULO|PRODUCTO|MODELO|PRECIO|REGULAR|LISTA|P[UÚ]BLICO|VENTA|PROMOCI[OÓ]N|PROMOCIONES|PROMO|OFERTA|ESPECIAL|PREVENTA|PRICE|MATCH|DESCUENTO|AHORRO|ANTERIOR|ACTUAL|VIGENTE|PREVIA|NUEVA|NUEVO|ESTATUS|STATUS|PARTICIPANTES|LISTADO|DE|EOL|\d{1,2}\s*MSI|MSI|MESES)$/i;
+function _ceaRevision(o){
+  const out=[], ya={};
+  const add=(sku,txt)=>{ const k=sku+'|'+txt; if(!ya[k]){ ya[k]=1; out.push({sku:sku,txt:txt}); } };
+  /* 1 · Un SKU impreso que no llegó a la lista. */
+  const enTexto=new Set(o.flat.match(/\b\d{9}\b/g)||[]);
+  enTexto.forEach(s=>{ if(!o.seen[s]) add(s,'aparece en el PDF y no entró a la lista'); });
+  /* 7 · Una palabra del encabezado que el lector no conoce: columna nueva. */
+  const raras=[];
+  o.cols.forEach(c=>String(c.et||'').split(/\s+/).forEach(w=>{
+    if(w&&!_CEA_CAB_CONOCIDAS.test(w)&&raras.indexOf(w)<0) raras.push(w);
+  }));
+  if(raras.length) add('','el encabezado trae palabras que no conozco: «'+raras.join(' ')+'». Puede ser una columna nueva — revisa que los precios salgan de la columna correcta');
+  const hayEst=o.cols.some(c=>/ESTATUS|STATUS/i.test(c.et||''));
+  o.crudas.forEach(r=>{
+    /* 2 · Leído sin columnas: el precio salió por posición. */
+    if(r.ciego) add(r.sku,'leído sin columnas: el precio se tomó por posición');
+    /* 3 · Con precio regular y sin promoción, en un CEA de promos. */
+    if(!o.esLista&&r.pr&&!r.pp) add(r.sku,'tiene precio regular y no encontré el de promoción');
+    /* 4 · Las columnas no cuadraron y se adivinó. Sólo en promos: en un cambio
+       de lista el precio nuevo puede ser MAYOR (CEA 283, el D16 sube) y esa
+       ruta saca anterior/nuevo por su cuenta, sin esta adivinanza. */
+    if(!o.esLista&&r.adiv) add(r.sku,'el precio de promo salió mayor o igual al regular: tomé el más caro y el más barato del renglón');
+    /* 5 · Marcas de MSI que no casan con sus columnas: los MSI se pierden. */
+    if(o.msiCols.length&&r.marcas.length!==o.msiCols.length)
+      add(r.sku,'trae '+r.marcas.length+' marcas de MSI para '+o.msiCols.length+' columnas: los MSI no se guardan');
+    /* 6 · La tabla tiene columna de estatus y este renglón no trae uno conocido. */
+    if(hayEst&&!r.estTok) add(r.sku,'no reconocí su estatus (conozco Activo, EOL, Descontinuado, Lanzamiento, Nuevo)');
+  });
+  /* 8 · Un «Vigencia: … al …» que no se pudo leer. */
+  if(!o.esLista){
+    const leidas=new Set((o.bloques||[]).map(b=>b.i));
+    o.filas.forEach((f,i)=>{
+      const t=_ceaTexto(f);
+      if(/vigencia\s*:/i.test(t)&&/\d/.test(t)&&/\bal\b/i.test(t)&&!leidas.has(i))
+        add('','no pude leer esta vigencia: «'+t.slice(0,90)+'»');
+    });
+  }
+  (o.avisos||[]).forEach(a=>add('',a));
+  return out;
+}
+
+/* Un año de dedo. El mismo CEA 318, fechado el 2-dic-2026, dice en sus
+   bloques 2 y 3 «del 2 al 24 de diciembre del 2024». Guardado así, la promo
+   venció hace dos años y nunca se cobra. Un comunicado no anuncia promociones
+   que terminaron antes de publicarse: si el fin cae antes de la fecha del
+   documento y con el año del documento ya no, se corrige — y se DICE en
+   pantalla con el texto original, no se arregla callado. */
+function _ceaCorrigeAnio(v,fechaDoc){
+  if(!v||!v.d2||!fechaDoc||v.d2>=fechaDoc) return null;
+  const yd=+fechaDoc.slice(0,4), y2=+v.d2.slice(0,4);
+  if(y2>=yd) return null;
+  const mover=s=>s?String(+s.slice(0,4)+(yd-y2))+s.slice(4):s;
+  const n2=mover(v.d2);
+  if(n2<fechaDoc) return null;
+  const antes=v.vig;
+  v.d1=mover(v.d1); v.d2=n2; if(v.eolD1) v.eolD1=mover(v.eolD1);
+  v.vig=String(v.vig||'').replace(new RegExp(String(y2)+'$'),String(yd));
+  return 'El CEA dice «'+antes+'» y está fechado en '+yd+': se tomó '+yd+'. Revísalo contra el papel.';
 }
 
 /* Un comunicado de CAMBIO DE PRECIO DE LISTA: columnas de precio regular
@@ -1745,9 +1864,29 @@ async function _ceaTablaPDF(file){
     if(ms&&ms.length>msiCols.length) msiCols=ms.map(s=>s.replace(/\D/g,''));
   });
   const v=_ceaVigencia(flat);
+  const fechaDoc=_ceaFechaDoc(flat);
+  const avisos=[];
+  const avG=_ceaCorrigeAnio(v,fechaDoc); if(avG) avisos.push(avG);
+  /* Bloques de vigencia. Si todos dicen lo mismo (o hay uno solo) es un CEA
+     de una vigencia y se sigue exactamente como antes. */
+  const bloques=_ceaBloquesVig(filas);
+  bloques.forEach(b=>{ const a=_ceaCorrigeAnio(b,fechaDoc); if(a&&avisos.indexOf(a)<0) avisos.push(a); });
+  const variasVig=new Set(bloques.map(b=>b.d1+'|'+b.d2)).size>1;
 
-  const seen={},crudas=[];
-  filas.forEach(f=>{ const r=_ceaFila(f,etiqueta); if(r&&!seen[r.sku]){ seen[r.sku]=1; crudas.push(r); } });
+  /* Un SKU se lee UNA vez POR VIGENCIA (11-dic-2026). Con varias, el mismo
+     SKU puede venir en dos bloques con dos precios —$15,499 del 3 al 15 y
+     $12,999 del 20 al 27— y los dos son reales: la base ya guarda varias
+     promos por SKU (supabase_promos_historial.sql). Dentro de una misma
+     vigencia, el repetido se sigue descartando como siempre. `seen` sigue
+     siendo por SKU: lo usan la red de abajo y la revisión. */
+  const bloqueDe=i=>{ let b=null; bloques.forEach(x=>{ if(x.i<i) b=x; }); return b; };
+  const llaveVig=(sku,i)=>{ if(!variasVig) return sku; const b=bloqueDe(i); return sku+'|'+(b?b.d1+'|'+b.d2:''); };
+  const seen={},seenVig={},crudas=[];
+  filas.forEach((f,i)=>{
+    const r=_ceaFila(f,etiqueta); if(!r) return;
+    const k=llaveVig(r.sku,i); if(seenVig[k]) return;
+    seenVig[k]=1; seen[r.sku]=1; r.i=i; crudas.push(r);
+  });
 
   /* Red por si el agrupado por coordenada falla en algún PDF: cada tramo de
      texto plano que va de un SKU al siguiente se intenta leer igual, pero sin
@@ -1760,7 +1899,12 @@ async function _ceaTablaPDF(file){
     const r=_ceaFila({toks:tramo.split(' ').filter(Boolean).map(t=>({t:t,x:0,c:-9999}))},function(){return '';});
     /* Sólo si trae precio o estatus: sin ese filtro, un SKU citado de pasada
        en un párrafo entraba como promoción con la oración de descripción. */
-    if(r&&!seen[r.sku]&&(r.pr||r.estTok)){ seen[r.sku]=1; crudas.push(r); }
+    if(r&&!seen[r.sku]&&(r.pr||r.estTok)){
+      seen[r.sku]=1;
+      r.i=filas.findIndex(f=>_ceaTexto(f).indexOf(r.sku)>=0);
+      r.ciego=true;
+      crudas.push(r);
+    }
   });
 
   /* ¿Cambio de PRECIO DE LISTA? (26-sep-2026) — el CEA 273 «BAJA DE PRECIO EN
@@ -1770,9 +1914,17 @@ async function _ceaTablaPDF(file){
      inventada: el 1 de octubre la app volvía a cobrar el precio viejo. No es
      una promo: es el precio normal que cambió, y Sonar tarda en traerlo. */
   const esLista=_ceaEsCambioLista(cols,nom+' '+flat.slice(0,1500));
+  /* Qué CEA es (11-dic-2026). Con esto la base sabe cuál es el más nuevo
+     cuando dos se enciman (manda el de fecha de documento más reciente; el
+     mismo día, el número más alto) y reemplaza un CEA completo si se vuelve
+     a subir. Sin número legible, el nombre del archivo hace de nombre. */
+  const mCea=flat.match(/CEA\s+HUAWEI\s+(\d{2,4})/i)||flat.match(/Comunicaci[oó]n en Acci[oó]n\s*-\s*(\d{2,4})/i);
+  const ceaInfo={cea:mCea?'CEA '+mCea[1]:'archivo: '+String(file.name||'sin nombre'),
+                 cea_num:mCea?+mCea[1]:null, cea_fecha:fechaDoc||''};
+  const revision=_ceaRevision({flat:flat,seen:seen,cols:cols,crudas:crudas,msiCols:msiCols,
+                               filas:filas,bloques:bloques,avisos:avisos,esLista:esLista});
   if(esLista){
     const d1=_ceaDesdeLista(flat);
-    const mCea=flat.match(/CEA\s+HUAWEI\s+(\d{2,4})/i)||flat.match(/Comunicaci[oó]n en Acci[oó]n\s*-\s*(\d{2,4})/i);
     const filasLista=crudas.map(r=>{
       const px=r.px||[];
       const conEt=re=>px.find(q=>re.test(etiqueta(q.c)||''));
@@ -1790,22 +1942,61 @@ async function _ceaTablaPDF(file){
       return {sku:r.sku,desc:r.desc,pa:pa&&pa!==pn?pa.v:'',pn:pn?pn.v:'',msi:msi,d1:d1.iso,
               activo:!!r.estTok&&/ACTIV/i.test(r.estTok)};
     }).filter(r=>r.pn);
-    return {tipo:'lista',rows:filasLista,vig:d1.txt,cea:mCea?'CEA '+mCea[1]:''};
+    return {tipo:'lista',rows:filasLista,vig:d1.txt,cea:mCea?'CEA '+mCea[1]:'',revision:revision};
   }
 
   /* Si ningún renglón trajo estatus manda el documento: un CEA titulado
      "PROMOCIONES EOL" es una tabla de EOL aunque no tenga esa columna. */
   const hayEstatus=crudas.some(r=>r.estTok);
   const rows=crudas.map(r=>{
-    const est=r.estTok ? (/EOL/i.test(r.estTok)?'EOL':'Activo')
+    /* «Descontinuado» es EOL (lo confirmó el gerente el 11-dic-2026; el CEA 318
+       los escribe así). Esto NO quita el seguro: el estatus de la promo no
+       decide nada de Assurant — sin seguro va sólo la pieza de EXHIBICIÓN, y
+       eso lo lleva la tabla `eol`, no `promos`. */
+    const est=r.estTok ? (/EOL|DESCONTINUAD/i.test(r.estTok)?'EOL':'Activo')
                        : ((!hayEstatus&&docEsEol)?'EOL':'Activo');
     let msi='';
     if(msiCols.length&&r.marcas.length===msiCols.length)
       msi=msiCols.filter(function(_,i){ return _CEA_TACHE.test(r.marcas[i]); }).join(',');
+    if(!variasVig)
+      return {sku:r.sku,desc:r.desc,pr:r.pr,pp:r.pp,est:est,msi:msi,
+              d1:est==='EOL'?v.eolD1:v.d1, d2:v.d2};
+    /* Su bloque: el último «Vigencia:» que tiene arriba. Un renglón antes del
+       primer bloque se queda con la del documento. Un «EOL a partir del…»
+       sólo retrasa el inicio, nunca lo adelanta antes del de su bloque. */
+    let b=null;
+    bloques.forEach(x=>{ if(x.i<r.i) b=x; });
+    const d1b=b?b.d1:v.d1, d2b=b?b.d2:v.d2;
+    const d1e=(est==='EOL'&&v.eolD1&&v.eolD1>d1b)?v.eolD1:d1b;
     return {sku:r.sku,desc:r.desc,pr:r.pr,pp:r.pp,est:est,msi:msi,
-            d1:est==='EOL'?v.eolD1:v.d1, d2:v.d2};
+            d1:d1e, d2:d2b, vigTxt:b?b.vig:v.vig};
   });
-  return {rows:rows,vig:v.vig};
+  /* 9 · El mismo SKU en dos vigencias que se ENCIMAN dentro de este CEA.
+     La base cobra en esos días la que empieza después (y si empiezan igual,
+     la última que se guardó): casi seguro es un error del papel, o un precio
+     que baja a media promo. Que lo vea el gerente. */
+  const porSku={};
+  rows.forEach(r=>{ if(r.d2) (porSku[r.sku]=porSku[r.sku]||[]).push(r); });
+  Object.keys(porSku).forEach(s=>{
+    const g=porSku[s];
+    for(let a=0;a<g.length;a++) for(let c=a+1;c<g.length;c++){
+      const x=g[a], y=g[c];
+      if((x.d1||'')<=y.d2 && (y.d1||'')<=x.d2){
+        const txt='viene dos veces con vigencias que se enciman ('+(x.d1||'¿?')+' al '+x.d2+' y '+(y.d1||'¿?')+' al '+y.d2+
+                  '): en los días encimados se cobra la que empieza después — compara con el papel';
+        if(!revision.some(q=>q.sku===s&&q.txt===txt)) revision.push({sku:s,txt:txt});
+      }
+    }
+  });
+  if(!variasVig) return {rows:rows,vig:v.vig,avisos:avisos,revision:revision,cea:ceaInfo};
+  /* Para la pantalla: cada vigencia con cuántos SKU le tocaron. */
+  const vigencias=[];
+  rows.forEach(r=>{
+    let g=vigencias.find(x=>x.d1===r.d1&&x.d2===r.d2);
+    if(!g){ g={d1:r.d1,d2:r.d2,vig:r.vigTxt,n:0}; vigencias.push(g); }
+    g.n++;
+  });
+  return {rows:rows,vig:vigencias.length+' vigencias',vigencias:vigencias,avisos:avisos,revision:revision,cea:ceaInfo};
 }
 
 async function parsePromosPDF(file){ return await _ceaTablaPDF(file); }
@@ -1865,15 +2056,17 @@ async function parsePromosXLSX(file){
     const row=aoa[r];
     const sku=String(row[iSku]||'').trim().replace(/\.0+$/,'');
     if(!sku||!/^\d{6,12}$/.test(sku)) continue;
-    if(seen[sku]) continue; seen[sku]=1;
 
     const d1=iD1>=0?_fmtDateXlsx(row[iD1]):d1G;
     const d2=iD2>=0?_fmtDateXlsx(row[iD2]):d2G;
+    /* Un SKU por vigencia, como en el PDF (11-dic-2026). */
+    const k=sku+'|'+(d1||d1G)+'|'+(d2||d2G);
+    if(seen[k]) continue; seen[k]=1;
     if(!d1G&&d1) d1G=d1;
     if(!d2G&&d2) d2G=d2;
 
     const estRaw=iEst>=0?String(row[iEst]||'').trim().toUpperCase():'';
-    const est=estRaw.includes('EOL')?'EOL':'Activo';
+    const est=(estRaw.includes('EOL')||estRaw.includes('DESCONTINU'))?'EOL':'Activo';
 
     rows.push({
       sku,
@@ -1893,7 +2086,9 @@ async function parsePromosXLSX(file){
     const [,, day2]=d2G.split('-');
     vig=`${+day1} al ${+day2} de ${mesesN[+m1-1]}`;
   }
-  return {rows,vig};
+  /* Un Excel no trae número de CEA: se guarda con el nombre del archivo y la
+     fecha de hoy (la base la pone). Volver a subir el mismo archivo lo reemplaza. */
+  return {rows,vig,cea:{cea:'archivo: '+String(file.name||'sin nombre'),cea_num:null,cea_fecha:''}};
 }
 
 /* La vigencia que se va a guardar, ya con la mano del gerente encima.
@@ -1903,7 +2098,53 @@ async function parsePromosXLSX(file){
      · tocada     → lo que escribió el gerente manda sobre todas */
 let vigPromosTocada=false;
 
+/* ── Revisión del lector en pantalla ─────────────────────────────────────── */
+const _escRev=s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+const _revDe=sku=>((parsedPromos&&parsedPromos.revision)||[]).filter(x=>x.sku===sku);
+/* El aviso que se pinta dentro de cada renglón de la lista de lo leído. */
+const _revEnFila=sku=>_revDe(sku).map(x=>`<span style="color:var(--atencion);font-weight:600">⚠️ ${_escRev(x.txt)}</span>`).join('');
+const _revEstilo=sku=>_revDe(sku).length?' style="border-left:4px solid var(--naranja);background:var(--atencion-bg)"':'';
+
+function _revPromosPintar(){
+  const box=document.getElementById('revPromos');
+  /* Sin `revision` (el Excel) no se pinta nada: un «leí todo» en verde que
+     nadie midió sería peor que callar. */
+  if(!parsedPromos||!parsedPromos.rows.length||!parsedPromos.revision){ box.style.display='none'; box.innerHTML=''; return; }
+  const rev=parsedPromos.revision;
+  box.style.display='block';
+  if(!rev.length){
+    box.innerHTML='<p class="note" style="margin:0;padding:9px 11px;border-radius:8px;background:var(--ok-bg);color:var(--ok)">'+
+                  '✓ <b>Revisión del lector:</b> leí los '+parsedPromos.rows.length+' SKU con columnas que conozco.</p>';
+    return;
+  }
+  box.innerHTML='<div style="padding:10px 12px;border-radius:8px;border-left:4px solid var(--naranja);background:var(--atencion-bg);color:var(--atencion);font-size:12px;line-height:1.45">'+
+    '⚠️ <b>Revisión del lector: '+rev.length+' cosa(s) que no pude leer con seguridad.</b> '+
+    'Este CEA puede venir con otro formato. Compáralas con el PDF antes de subir.'+
+    '<ul style="margin:6px 0 8px 18px;padding:0">'+
+    rev.map(x=>'<li>'+(x.sku?'<b>SKU '+_escRev(x.sku)+'</b> — ':'')+_escRev(x.txt)+'</li>').join('')+'</ul>'+
+    '<label style="display:flex;gap:8px;align-items:center;font-weight:700;color:var(--tinta)">'+
+    '<input type="checkbox" id="revOkPromos" onchange="_vigPromosPintar()"> Ya lo comparé con el PDF</label></div>';
+  /* Lo que se marca en la lista de abajo tiene que verse sin buscarlo. */
+  document.getElementById('detPromos').open=true;
+}
+
+/* Con dudas en la revisión, el botón espera a que alguien diga que lo
+   comparó. No es un candado —a veces hay que subir un CEA raro—, es que no
+   se suba sin que nadie lo vea. */
 function _vigPromosPintar(){
+  _vigPromosBase();
+  const rev=(parsedPromos&&parsedPromos.revision)||[];
+  const btn=document.getElementById('btnPromos');
+  const chk=document.getElementById('revOkPromos');
+  if(!btn.disabled&&rev.length&&!(chk&&chk.checked)){
+    btn.disabled=true;
+    const nota=document.getElementById('vigNotaPromos');
+    nota.innerHTML+='<br>⚠️ <b>Marca «Ya lo comparé con el PDF»</b> en la revisión de arriba para subir.';
+    nota.style.color='var(--atencion)';
+  }
+}
+
+function _vigPromosBase(){
   const d1=document.getElementById('vigD1Promos').value;
   const d2=document.getElementById('vigD2Promos').value;
   const nota=document.getElementById('vigNotaPromos');
@@ -1919,6 +2160,27 @@ function _vigPromosPintar(){
     nota.innerHTML='El precio nuevo es el <b>precio regular</b> desde esta fecha, sin fecha de fin. '+
                    'Cuando el Informe de Artículos Totales ya lo traiga, manda Sonar.';
     nota.style.color='var(--tinta-2)'; btn.disabled=false; return;
+  }
+  /* Los avisos del lector (un año de dedo corregido) ya no van aquí: viven
+     en la revisión de arriba (_revPromosPintar), con todo lo demás. */
+  /* Varias vigencias (CEA 318): cada renglón trae la de su bloque, y los campos
+     sólo rellenan al que viniera sin fecha. Una fecha escrita a mano no puede
+     aplastar tres vigencias distintas con una sola. */
+  if(parsedPromos.vigencias){
+    const conD2=parsedPromos.rows.map(r=>({d1:r.d1||d1,d2:r.d2||d2}));
+    const sinFin=conD2.filter(r=>!r.d2).length;
+    if(sinFin){
+      nota.innerHTML='⚠️ <b>'+sinFin+' producto(s) sin fecha de fin.</b> Escríbela arriba: se les pone sólo a ellos.';
+      nota.style.color='var(--rojo)'; btn.disabled=true; return;
+    }
+    if(conD2.some(r=>r.d1&&r.d1>r.d2)){
+      nota.innerHTML='⚠️ Hay un producto con la fecha de inicio después de la de fin.';
+      nota.style.color='var(--rojo)'; btn.disabled=true; return;
+    }
+    nota.innerHTML='Este CEA trae <b>'+parsedPromos.vigencias.length+' vigencias</b>: cada producto se guarda con la de '+
+                   'su bloque (está en la lista de abajo). Los campos de arriba sólo llenan a los que vinieran sin fecha.';
+    nota.style.color='var(--tinta-2)';
+    btn.disabled=false; return;
   }
   if(!d2){
     /* Sin fecha de fin la base rechaza TODAS las filas. Se frena aquí, con el
@@ -1953,6 +2215,8 @@ document.getElementById('filePromos').onchange=async function(e){
   document.getElementById('fboxPromos').classList.remove('ok');
   document.getElementById('detPromos').style.display='none';
   document.getElementById('vigPromos').style.display='none';
+  document.getElementById('revPromos').style.display='none';
+  document.getElementById('encPromos').style.display='none';
   vigPromosTocada=false;
   try{
     const isXlsx=/\.(xlsx|xls)$/i.test(f.name);
@@ -1966,49 +2230,125 @@ document.getElementById('filePromos').onchange=async function(e){
       document.getElementById('fphPromos').innerHTML=
         `✓ ${f.name}<br><b>Cambio de PRECIO DE LISTA</b> — no es promoción · ${parsedPromos.rows.length} SKU · ${parsedPromos.vig||'fecha no detectada'}`;
       document.getElementById('prevListPromos').innerHTML=parsedPromos.rows.map(r=>`
-        <div class="prev-item">
+        <div class="prev-item"${_revEstilo(r.sku)}>
           <strong>SKU ${r.sku}</strong>
           <span>${r.desc||'(sin descripción)'}</span>
           <span>precio de lista ${r.pa?'$'+r.pa+' → ':''}<b>$${r.pn}</b>${r.msi?' · '+r.msi.split(',').join(' y ')+' MSI':''}</span>
           <span>📅 desde ${r.d1||'— lo pone el campo de arriba'} · sin fecha de fin</span>
+          ${_revEnFila(r.sku)}
         </div>`).join('');
       document.getElementById('detPromos').style.display='block';
       document.getElementById('vigD1Promos').value=(parsedPromos.rows.find(r=>r.d1)||{}).d1||'';
       document.getElementById('vigD2Promos').value='';
       document.getElementById('vigPromos').style.display='block';
+      _revPromosPintar();
       _vigPromosPintar();
       return;
     }
     const eolCount=parsedPromos.rows.filter(r=>r.est==='EOL').length;
     document.getElementById('fboxPromos').classList.add('ok');
+    const vigs=parsedPromos.vigencias;
     document.getElementById('fphPromos').innerHTML=
-      `✓ ${f.name}<br>${parsedPromos.rows.length} promos · ${eolCount} EOL · vigencia ${parsedPromos.vig||'no detectada'}`;
+      `✓ ${f.name}<br>${parsedPromos.rows.length} promos · ${eolCount} EOL · `+
+      (vigs ? `<b>${vigs.length} vigencias</b>`+vigs.map(g=>`<br>📅 ${g.vig||(g.d1+' al '+g.d2)} · ${g.n} SKU`).join('')
+            : `vigencia ${parsedPromos.vig||'no detectada'}`);
     /* La lista de lo leído va antes del botón a propósito: un renglón mal
        leído se ve aquí en tres segundos, y ya subido hay que perseguirlo en
        la nube. */
     document.getElementById('prevListPromos').innerHTML=parsedPromos.rows.map(r=>`
-      <div class="prev-item">
+      <div class="prev-item"${_revEstilo(r.sku)}>
         <strong>SKU ${r.sku}${r.est==='EOL'?' · EOL':''}</strong>
         <span>${r.desc||'(sin descripción)'}</span>
         <span>${r.pr?'regular $'+r.pr:'sin precio regular'}${r.pp?' → promo $'+r.pp:''}${r.msi?' · '+r.msi.split(',').join(' y ')+' MSI':''}</span>
         <span>📅 ${r.d1||'sin inicio'} al ${r.d2||'sin fin — lo pone el campo de vigencia de arriba'}</span>
+        ${_revEnFila(r.sku)}
       </div>`).join('');
     document.getElementById('detPromos').style.display='block';
     /* La vigencia se precarga con la más común de las filas: es la del
        documento, y la que el gerente va a reconocer del papel. */
     const prim=r=>{ const c={}; parsedPromos.rows.forEach(x=>{ if(x[r]) c[x[r]]=(c[x[r]]||0)+1; });
                     return Object.keys(c).sort((a,b)=>c[b]-c[a])[0]||''; };
-    document.getElementById('vigD1Promos').value=prim('d1');
-    document.getElementById('vigD2Promos').value=prim('d2');
+    /* Con varias vigencias no hay «la del documento»: precargar la más común
+       haría creer que es la de todos. Los campos quedan vacíos, para rellenar. */
+    document.getElementById('vigD1Promos').value=vigs?'':prim('d1');
+    document.getElementById('vigD2Promos').value=vigs?'':prim('d2');
     document.getElementById('vigPromos').style.display='block';
+    _revPromosPintar();
     _vigPromosPintar();
+    encPromosRevisar();
   }catch(err){
     parsedPromos=null; document.getElementById('btnPromos').disabled=true;
     document.getElementById('vigPromos').style.display='none';
+    document.getElementById('revPromos').style.display='none';
     document.getElementById('fphPromos').textContent='📄 Toca para elegir el PDF o Excel del CEA';
     showResult('resPromos',false,'No pude leer el archivo: '+err.message);
   }
 };
+
+/* ── Encimes con lo ya cargado (11-dic-2026) ────────────────────────────────
+   La base guarda varias promos por SKU, y en los días que dos CEA se enciman
+   cobra el MÁS NUEVO (decisión del gerente): fecha del documento más reciente;
+   el mismo día, el número de CEA más alto. Lo cargado sin número de CEA (antes
+   de esto) pierde siempre. Esto sólo lo CUENTA antes de subir —no bloquea—:
+   que un CEA nuevo pise a otro es lo normal; lo que no puede pasar es que el
+   gerente se entere en piso. Usa la MISMA regla que promos_vigentes_filas_. */
+function _hoyMx(){ return new Date().toLocaleDateString('en-CA',{timeZone:'America/Mexico_City'}); }
+function _promosEncimes(p, cargadas){
+  const ci=(p&&p.cea)||{}, out=[];
+  const fN=ci.cea_fecha||_hoyMx(), nN=ci.cea_num==null||ci.cea_num===''?null:+ci.cea_num;
+  /* ¿El nuevo le gana al otro? Mismo orden que el ORDER BY de la base. */
+  const cmp=(a,b)=>a===b?0:(a==null?-1:(b==null?1:(a>b?1:-1)));
+  (p&&p.rows||[]).forEach(r=>{
+    if(!r.d2) return;
+    (cargadas||[]).forEach(o=>{
+      if(String(o.sku)!==String(r.sku)) return;
+      if(o.cea&&o.cea===ci.cea) return;                     // el mismo CEA: se reemplaza
+      const d1=(r.d1||'')>(o.vigente_desde||'')?(r.d1||''):(o.vigente_desde||'');
+      const d2=r.d2<o.vigente_hasta?r.d2:o.vigente_hasta;
+      if(!d1||d1>d2) return;                                // no se tocan
+      let c=cmp(fN, o.cea?o.cea_fecha||null:null);
+      if(!c) c=cmp(nN, o.cea_num==null?null:+o.cea_num);
+      if(!c) c=cmp(r.d1||null, o.vigente_desde||null);
+      out.push({sku:String(r.sku),desc:r.desc||o.producto||'',d1:d1,d2:d2,
+                nuevo:{pp:r.pp||r.pr||'',d1:r.d1,d2:r.d2},
+                otro:{cea:o.cea||'',fecha:o.cea_fecha||'',pp:o.precio_pro,d1:o.vigente_desde,d2:o.vigente_hasta},
+                ganaNuevo:c>=0});                           // empate total: gana lo último subido
+    });
+  });
+  return out;
+}
+function _fechaCorta(iso){
+  const m=String(iso||'').match(/^(\d{4})-(\d{2})-(\d{2})/); if(!m) return iso||'';
+  return (+m[3])+'-'+['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'][+m[2]-1];
+}
+function _pesos(v){ const n=_ceaNum(v); return n==null?'—':'$'+n.toLocaleString('es-MX'); }
+async function encPromosRevisar(){
+  const caja=document.getElementById('encPromos'); if(!caja) return;
+  caja.style.display='none'; caja.innerHTML='';
+  const p=parsedPromos; if(!p||p.tipo==='lista'||!p.rows||!p.rows.length) return;
+  let r;
+  try{ r=await sb.rpc('promos_cargadas',{p_store:(_cfg&&_cfg.store_id)||'',p_token:GAS_TOKEN}); }
+  catch(e){ r={error:e}; }
+  if(p!==parsedPromos) return;                              // ya eligió otro archivo
+  if(r.error){
+    caja.innerHTML='ℹ️ No pude revisar si este CEA se encima con otro ya cargado ('+_escRev((r.error&&r.error.message)||'sin conexión')+
+      '). Se puede subir igual: en los días encimados la app cobra el CEA más nuevo.';
+    caja.style.display='block'; return;
+  }
+  const enc=_promosEncimes(p, r.data||[]);
+  if(!enc.length) return;
+  const nom=o=>o.cea?_escRev(o.cea)+(o.fecha?' (del '+_fechaCorta(o.fecha)+')':''):'una carga anterior sin número de CEA';
+  caja.innerHTML='<b>ℹ️ '+enc.length+(enc.length===1?' promo se encima':' promos se enciman')+' con lo que ya está cargado.</b> '+
+    'En los días encimados la app cobra el CEA más nuevo:'+
+    enc.map(e=>{
+      const cobra=e.ganaNuevo?_pesos(e.nuevo.pp)+' (este CEA)':_pesos(e.otro.pp)+' ('+nom(e.otro)+', que es más nuevo)';
+      return '<div style="margin-top:8px"><b>SKU '+_escRev(e.sku)+'</b> '+_escRev(e.desc)+'<br>'+
+        'Ya cargado: '+_pesos(e.otro.pp)+' del '+_fechaCorta(e.otro.d1)+' al '+_fechaCorta(e.otro.d2)+' — '+nom(e.otro)+'<br>'+
+        'Este CEA: '+_pesos(e.nuevo.pp)+' del '+_fechaCorta(e.nuevo.d1)+' al '+_fechaCorta(e.nuevo.d2)+'<br>'+
+        '→ del '+_fechaCorta(e.d1)+' al '+_fechaCorta(e.d2)+' se cobra <b>'+cobra+'</b></div>';
+    }).join('');
+  caja.style.display='block';
+}
 
 async function subirPromos(){
   if(!parsedPromos||!parsedPromos.rows.length) return;
@@ -2020,12 +2360,24 @@ async function subirPromos(){
     const mD1=document.getElementById('vigD1Promos').value;
     const mD2=document.getElementById('vigD2Promos').value;
     /* Tocada, manda el gerente; sin tocar, cada fila conserva la suya y el
-       campo sólo rellena el hueco. */
-    const filas=parsedPromos.rows.map(r=>Object.assign({},r,{
-      d1: vigPromosTocada ? mD1 : (r.d1||mD1),
-      d2: vigPromosTocada ? mD2 : (r.d2||mD2)
-    }));
-    const vigTxt = (mD1?mD1:'—')+' al '+(mD2?mD2:'—');
+       campo sólo rellena el hueco. Con VARIAS vigencias el campo nunca manda:
+       una fecha a mano aplastaría los bloques (CEA 318, 11-dic-2026). */
+    const vigs=parsedPromos.vigencias;
+    const manda=vigPromosTocada&&!vigs;
+    const filas=parsedPromos.rows.map(r=>{
+      const o=Object.assign({},r,{
+        d1: manda ? mD1 : (r.d1||mD1),
+        d2: manda ? mD2 : (r.d2||mD2)
+      });
+      delete o.vigTxt;
+      /* Qué CEA es: la base decide con esto cuál manda en días encimados y
+         reemplaza el CEA completo si se vuelve a subir. */
+      const ci=parsedPromos.cea||{};
+      o.cea=ci.cea||''; o.cea_num=ci.cea_num||''; o.cea_fecha=ci.cea_fecha||'';
+      return o;
+    });
+    const vigTxt = vigs ? vigs.map(g=>g.d1+' al '+g.d2+' ('+g.n+')').join(' · ')
+                        : (mD1?mD1:'—')+' al '+(mD2?mD2:'—');
 
     const rp = await sbCargaAdmin('carga_promos', { p_filas: filas, p_by: 'Admin ' + ((_cfg && _cfg.store_id) || '?') });
     const guardadas=Number(rp.promos)||0;
@@ -2051,8 +2403,10 @@ async function subirPromos(){
     } else {
       showResult('resPromos',true,
         `✅ <b>${guardadas}</b> promos actualizadas · vigencia ${vigTxt}.<br>`+
-        `${eolCount} productos EOL guardados en la nube automáticamente.`);
+        `${eolCount} productos EOL guardados en la nube automáticamente.`+
+        (parsedPromos.cea&&parsedPromos.cea.cea ? `<br>Guardado como <b>${_escRev(parsedPromos.cea.cea)}</b>: si lo vuelves a subir, se reemplaza completo.` : ''));
     }
+    encPromosRevisar();
   }catch(err){ showResult('resPromos',false,'Error al subir: '+err.message); }
   btn.textContent='Subir promociones';
   /* No se re-habilita a ciegas: si la vigencia quedó incompleta, el botón

@@ -74,10 +74,20 @@ ORDEN = [
    'supabase_pin_admin_cerrado.sql',
    'supabase_candado_ventas.sql',
  ]),
+ ('11-dic-2026 — varias promos por SKU', [
+   'supabase_promos_historial.sql',
+ ]),
 ]
 
 # (antes, despues, por que). `comprobar()` los verifica contra ORDEN.
 POR_QUE = [
+ ('supabase_candado.sql', 'supabase_promos_historial.sql',
+  'redefine promos_vigentes_filas_, la interna que el candado crea y a la que '
+  'llaman promos_vigentes y tablero_todo: antes del candado, este la pisaría'),
+ ('supabase_cargas_admin.sql', 'supabase_promos_historial.sql',
+  'exige que exista carga_promos (4 argumentos) y la reemplaza; al revés, la de '
+  'cargas_admin haría ON CONFLICT (store_id, sku) sobre una llave que ya no existe '
+  'y CADA subida de CEA fallaría'),
  ('supabase_preventa_series.sql', 'supabase_precio_lista.sql',
   'carga_precio_lista se protege con escritura_ok_, que nace en preventa_series'),
  ('supabase_migracion_esquema.sql', 'supabase_precio_lista.sql',
@@ -194,6 +204,8 @@ POR_QUE = [
 # Escrito a mano y comprobado una por una: es lo unico que separa un sistema que
 # funciona de uno que corre una version vieja de la funcion que guarda ventas.
 ESPERADO_GANA = {
+  'carga_promos':               'supabase_promos_historial.sql',
+  'promos_vigentes_filas_':     'supabase_promos_historial.sql',
   'login_asesor':               'supabase_pin_cerrado.sql',
   'login_empleado':             'supabase_login_limite.sql',
   'vincular_mi_cuenta':         'supabase_puesto_en_sesion.sql',
