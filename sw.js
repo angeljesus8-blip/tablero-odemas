@@ -9,7 +9,7 @@ try {
 // ÚNICO lugar donde vive la versión de la app. Las páginas ya no la repiten:
 // registran './sw.js' con updateViaCache:'none' y el navegador detecta el
 // cambio al ver que este archivo es distinto. Subir el número aquí y ya.
-const VERSION = 'v48';
+const VERSION = 'v49';
 const CACHE = 'odemas-' + VERSION;
 const ARCHIVOS = [
   './index.html',

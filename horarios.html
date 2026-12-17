@@ -950,7 +950,7 @@ function vaciarForm() {
   const msg = document.getElementById('admin-msg');
   if (_tabAdmin === 'proxima') {
     const semTarget = _semana + _semProxOffset;
-    if (!confirm(`¿Vaciar todas las solicitudes, vacaciones y descansos especiales de la Semana ${semTarget}?\n\nNo se guarda hasta que des "Guardar".`)) return;
+    if (!confirm(`¿Vaciar todas las solicitudes, vacaciones y descansos especiales de la Semana ${numSem_(semTarget)}?\n\nNo se guarda hasta que des "Guardar".`)) return;
     delete _datosAdmin.excepciones[`semana_${semTarget}`];
     renderFormProxima();
   } else if (_tabAdmin === 'equipo') {
@@ -1179,7 +1179,7 @@ function renderFormProxima() {
   document.getElementById('admin-proxima-area').innerHTML = `
     <div class="prox-header">Semana
       <button class="btn-sm" onclick="cambiarSemProx(-1)">◄</button>
-      <strong id="num-sem-prox">${semTarget}</strong>
+      <strong id="num-sem-prox">${numSem_(semTarget)}</strong>
       <button class="btn-sm" onclick="cambiarSemProx(1)">►</button>
       ${btnReset}
     </div>
@@ -1278,12 +1278,12 @@ async function guardarAdmin() {
       const exc = { ..._datosAdmin.excepciones, [`semana_${sem}`]: data };
       const { graves, avisos } = validarSemana(sem, exc);
       if (graves.length) {
-        const ok = confirm(`⚠ Atención antes de guardar la Semana ${sem}:\n\n${[...graves, ...avisos].join('\n')}\n\n¿Guardar de todas formas?`);
+        const ok = confirm(`⚠ Atención antes de guardar la Semana ${numSem_(sem)}:\n\n${[...graves, ...avisos].join('\n')}\n\n¿Guardar de todas formas?`);
         if (!ok) { msg.textContent='Guardado cancelado. Ajusta vacaciones o descansos.'; msg.style.color='var(--alerta)'; return; }
       }
       _datosAdmin.excepciones = exc;
       await guardarConfig('excepciones', exc);
-      msg.innerHTML = `✓ Semana ${sem} guardada.` + (avisos.length ? '<br>' + avisos.join('<br>') : '');
+      msg.innerHTML = `✓ Semana ${numSem_(sem)} guardada.` + (avisos.length ? '<br>' + avisos.join('<br>') : '');
       msg.style.color = avisos.length ? 'var(--atencion)' : 'var(--ok)';
     } else {
       let parsed;
@@ -1356,12 +1356,23 @@ function semanaISO(fecha) {
   const ini = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
   return Math.ceil((((d - ini) / 86400000) + 1) / 7);
 }
+/* ── Cambio de año (17-dic-2026) ──
+   La semana se guarda por número, sin año (`semana_52`). Con el número ISO, en
+   enero volvía a 1: lo guardado por adelantado como «54» no se encontraba, la
+   rotación perdía la semana anterior y cada año pisaba las claves del pasado.
+   Por eso POR DENTRO la cuenta es corrida y nunca regresa a 1: la semana 1 es la
+   del domingo 28-dic-2025, todo 2026 conserva su número de siempre y la del
+   3-ene-2027 es la 54. EN PANTALLA va `numSem_`: esa misma semana se lee «1». */
+function semanaCorrida_(domingo) {
+  return Math.round((Date.UTC(domingo.getFullYear(), domingo.getMonth(), domingo.getDate()) - Date.UTC(2025, 11, 28)) / 604800000) + 1;
+}
+function numSem_(semN) { return semanaISO(new Date(2025, 11, 29 + (semN - 1) * 7)); }
 function semanaDeMostrar() {
   const hoy   = new Date();
   const esVis = hoy.getDay() === 6 && hoy.getHours() >= 17;
   const base  = esVis ? new Date(hoy.getTime() + 7 * 86400000) : hoy;
   const dom   = domingoDeSemanaDe(base);
-  return { domingo: dom, semana: semanaISO(new Date(dom.getTime() + 86400000)) };
+  return { domingo: dom, semana: semanaCorrida_(dom) };
 }
 
 // Override manual (null = automático)
@@ -1853,7 +1864,7 @@ function renderTabla(semana, domingo, dias, comidas) {
   const guardada  = _cache.semanas_guardadas?.[`semana_${semana}`];
   const prefijo   = esActual ? '● Semana actual  · ' : guardada ? '📌 ' : esPasada ? '~ Reconstruida · ' : '';
   document.getElementById('badge-semana').textContent =
-    `${prefijo}Semana ${semana}  ·  ${fi.getDate()}–${ff.getDate()} ${fi.toLocaleString('es-MX',{month:'short'})} ${fi.getFullYear()}`;
+    `${prefijo}Semana ${numSem_(semana)}  ·  ${fi.getDate()}–${ff.getDate()} ${fi.toLocaleString('es-MX',{month:'short'})} ${fi.getFullYear()}`;
 
   /* El pie de descansos fijos nombra a todo el equipo — es horario ajeno dicho
      de otra forma, y es justo el sitio que se olvida porque no parece una
@@ -1929,7 +1940,7 @@ function renderSemana() {
     const fi = new Date(_domingo); fi.setDate(fi.getDate() + 1);
     const ff = new Date(_domingo); ff.setDate(ff.getDate() + 6);
     document.getElementById('badge-semana').textContent =
-      `Semana ${_semana}  ·  ${fi.getDate()}–${ff.getDate()} ${fi.toLocaleString('es-MX',{month:'short'})} ${fi.getFullYear()}`;
+      `Semana ${numSem_(_semana)}  ·  ${fi.getDate()}–${ff.getDate()} ${fi.toLocaleString('es-MX',{month:'short'})} ${fi.getFullYear()}`;
     return;
   }
 
@@ -1942,7 +1953,7 @@ function renderSemana() {
 
 async function guardarSemana() {
   const yaGuardada = !!_cache.semanas_guardadas?.[`semana_${_semana}`];
-  if (yaGuardada && !confirm(`¿Reemplazar el horario guardado de la Semana ${_semana}?`)) return;
+  if (yaGuardada && !confirm(`¿Reemplazar el horario guardado de la Semana ${numSem_(_semana)}?`)) return;
   // 1. Guardar Sáb/Dom en historial (base para rotación futura)
   const extract = d => ({
     apertura: PERSONAS.filter(p => ['apertura','apertura_10','doble','comp_apertura'].includes(_diasActuales[d][p])),
@@ -1972,7 +1983,7 @@ async function guardarSemana() {
 }
 
 async function desbloquearSemana() {
-  if (!confirm(`¿Desbloquear Semana ${_semana}? El horario se regenerará desde el historial.`)) return;
+  if (!confirm(`¿Desbloquear Semana ${numSem_(_semana)}? El horario se regenerará desde el historial.`)) return;
   const sg = { ..._cache.semanas_guardadas };
   delete sg[`semana_${_semana}`];
   await guardarConfig('semanas_guardadas', sg);
@@ -1994,7 +2005,7 @@ async function desbloquearSemana() {
 async function quitarSemanaProx() {
   const semTarget = _semana + _semProxOffset;
   if (semTarget <= _base.semana) { alert('Solo se pueden revertir semanas futuras.'); return; }
-  if (!confirm(`¿Dejar la Semana ${semTarget} como "sin asignar"?\n\nSe borrará su configuración (vacaciones, descansos, solicitudes) y el horario guardado de esa semana. Esta acción no se puede deshacer.`)) return;
+  if (!confirm(`¿Dejar la Semana ${numSem_(semTarget)} como "sin asignar"?\n\nSe borrará su configuración (vacaciones, descansos, solicitudes) y el horario guardado de esa semana. Esta acción no se puede deshacer.`)) return;
   const exc = { ..._datosAdmin.excepciones };
   delete exc[`semana_${semTarget}`];
   if (exc.__publicadas?.[`semana_${semTarget}`]) { exc.__publicadas = { ...exc.__publicadas }; delete exc.__publicadas[`semana_${semTarget}`]; }
@@ -2009,7 +2020,7 @@ async function quitarSemanaProx() {
   }
   renderFormProxima();
   const msg = document.getElementById('admin-msg');
-  msg.innerHTML = `↩ La Semana ${semTarget} quedó sin asignar y <strong>ya se guardó automáticamente</strong>.<br>No vuelvas a pulsar "📅 Generar planeador" o la crearías de nuevo. Puedes cerrar con "Cancelar".`;
+  msg.innerHTML = `↩ La Semana ${numSem_(semTarget)} quedó sin asignar y <strong>ya se guardó automáticamente</strong>.<br>No vuelvas a pulsar "📅 Generar planeador" o la crearías de nuevo. Puedes cerrar con "Cancelar".`;
   msg.style.color = 'var(--atencion)';
 }
 
@@ -2035,7 +2046,7 @@ async function exportarExcel() {
   const CEN={ horizontal:'center', vertical:'middle', wrapText:true };
 
   const wb = new ExcelJS.Workbook();
-  const ws = wb.addWorksheet(`HES ${_semana}`, { views:[{ showGridLines:false }] });
+  const ws = wb.addWorksheet(`HES ${numSem_(_semana)}`, { views:[{ showGridLines:false }] });
 
   // Anchos: A/B espaciadores, C nombres, D..Q días (2 col c/u), R firma
   const W={1:2.7,2:4,3:51,18:25.4};
@@ -2130,7 +2141,7 @@ async function exportarExcel() {
   const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   const url  = URL.createObjectURL(blob);
   const a    = document.createElement('a');
-  a.href = url; a.download = `HORARIOS ${(_tienda && _tienda.store_id) || ''} Semana ${_semana}.xlsx`.replace('HORARIOS  ', 'HORARIOS '); a.click();
+  a.href = url; a.download = `HORARIOS ${(_tienda && _tienda.store_id) || ''} Semana ${numSem_(_semana)}.xlsx`.replace('HORARIOS  ', 'HORARIOS '); a.click();
   URL.revokeObjectURL(url);
 
   if (btn) { btn.textContent = '⬇ Excel'; btn.disabled = false; }
