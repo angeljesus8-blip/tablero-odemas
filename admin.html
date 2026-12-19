@@ -1657,24 +1657,28 @@ function _ceaVigencia(flat){
      dato escrito de tres maneras. Se exige que el mes exista de verdad para
      no fabricar un enero con cualquier palabra que caiga en ese lugar. */
   let vm=null,mv;
-  /* Grupos: 1 día de inicio · 2 MES de inicio (opcional) · 3 día de fin ·
-     4 mes de fin · 5 año. El mes de inicio se captura desde el 11-dic-2026:
+  /* Grupos: 1 día de inicio · 2 MES de inicio (opcional) · 3 año de
+     inicio, `y1` (opcional) · 4 día de fin ·
+     5 mes de fin · 6 año. El mes de inicio se captura desde el 11-dic-2026:
      antes se tragaba sin guardarlo, y «28 de noviembre al 5 de diciembre»
-     salía del 28-DIC al 5-dic —inicio después del fin, la promo nunca vigente. */
-  const reVig=/vigen\w*\D{0,40}?(\d\s*\d?)\s*(?:de\s+([A-Za-záéíóúÁÉÍÓÚ]+)\s+)?al\s+(\d\s*\d?)\s*(?:de\s+)?([A-Za-záéíóúÁÉÍÓÚ]{4,})\s+(?:de[l]?\s+)?(\d\s*\d\s*\d\s*\d)/gi;
-  while((mv=reVig.exec(flat))){ if(MESES_P[mv[4].toLowerCase()]){ vm=mv; break; } }
+     salía del 28-DIC al 5-dic —inicio después del fin, la promo nunca vigente.
+     `y1` es el año del INICIO cuando viene escrito (CEA 326, 18-dic-2026): «del
+     11 de diciembre de 2026 al 6 de enero de 2027». Sin él no casaba la frase
+     y las 38 promos se quedaban sin fecha de fin. */
+  const reVig=/vigen\w*\D{0,40}?(\d\s*\d?)\s*(?:de\s+([A-Za-záéíóúÁÉÍÓÚ]+)\s+(?:de[l]?\s+(?<y1>\d\s*\d\s*\d\s*\d)\s+)?)?al\s+(\d\s*\d?)\s*(?:de\s+)?([A-Za-záéíóúÁÉÍÓÚ]{4,})\s+(?:de[l]?\s+)?(\d\s*\d\s*\d\s*\d)/gi;
+  while((mv=reVig.exec(flat))){ if(MESES_P[mv[5].toLowerCase()]){ vm=mv; break; } }
   if(vm){
-    const mes=MESES_P[vm[4].toLowerCase()],y=+ds(vm[5]);
+    const mes=MESES_P[vm[5].toLowerCase()],y=+ds(vm[6]);
     const mes1=(vm[2]&&MESES_P[vm[2].toLowerCase()])||mes;
     /* Un mes de inicio mayor que el de fin es el año anterior: 28-dic al 4-ene. */
-    d1=isoP(mes1>mes?y-1:y,mes1,+ds(vm[1])); d2=isoP(y,mes,+ds(vm[3]));
-    vig=ds(vm[1])+(mes1!==mes?' de '+vm[2].toLowerCase():'')+' al '+ds(vm[3])+' de '+vm[4].toLowerCase()+' '+ds(vm[5]);
+    d1=isoP(vm.groups.y1?+ds(vm.groups.y1):(mes1>mes?y-1:y),mes1,+ds(vm[1])); d2=isoP(y,mes,+ds(vm[4]));
+    vig=ds(vm[1])+(mes1!==mes?' de '+vm[2].toLowerCase():'')+' al '+ds(vm[4])+' de '+vm[5].toLowerCase()+' '+ds(vm[6]);
   }
   let eolD1=d1;
   const em=flat.match(/EOL[^.]{0,60}?a partir del\s+(\d\s*\d?)\s+de\s+([A-Za-záéíóúÁÉÍÓÚ]+)/i);
   if(em&&vm){
-    const mes2=MESES_P[em[2].toLowerCase()]||MESES_P[vm[4].toLowerCase()]||1;
-    eolD1=isoP(+ds(vm[5]),mes2,+ds(em[1]));
+    const mes2=MESES_P[em[2].toLowerCase()]||MESES_P[vm[5].toLowerCase()]||1;
+    eolD1=isoP(+ds(vm[6]),mes2,+ds(em[1]));
   }
 
   /* Un CEA de LANZAMIENTO no trae "Vigencia: X al Y" — no la trae porque el
