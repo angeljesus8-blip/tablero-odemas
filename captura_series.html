@@ -1376,6 +1376,11 @@ window.cerrarVentaGrupo = function(){
 let _pendingVenta = null;
 
 $('btnAdd').onclick = () => {
+  /* En modo apartado (asignar o entregar) esta pantalla NO crea ventas
+     normales por ningún camino (26-dic-2026): aquí solo se liga la serie
+     al apartado, y la venta en `ventas` la crea `apartado_entregar` al
+     entregar el equipo. */
+  if(AP_MODO) return;
   /* Con el modal del seguro abierto, un segundo «Agregar» (Enter otra vez en
      el campo de serie, o doble toque) pisaba `_pendingVenta` y tiraba la foto
      de la primera (22-sep-2026). La venta ya está esperando su respuesta. */
@@ -1383,6 +1388,13 @@ $('btnAdd').onclick = () => {
   const serie = $('serie').value.trim();
   if(!serie){ toast('Falta el número de serie', 'warn'); $('serie').focus(); return; }
   if(!currentVend){ toast('Selecciona tu nombre', 'warn'); showGate(); return; }
+  const sku = $('sku').value.trim();
+  if(!sku){ toast('Falta el SKU del producto', 'warn'); $('sku').focus(); return; }
+  const precioTxt = $('precio').value.trim();
+  const precioNum = Number(String(precioTxt).replace(/[$,\s]/g, ''));
+  if(!precioTxt || !isFinite(precioNum) || precioNum <= 0){
+    toast('Falta el precio del producto', 'warn'); $('precio').focus(); return;
+  }
   /* Antes de abrir el seguro, dos cosas que guardarían mal la venta sin que
      nada lo dijera (11-dic-2026):
        · la misma serie ya capturada hoy desde este teléfono: el servidor
@@ -1440,6 +1452,7 @@ function avisoSerieDistinta_(serie, lf){
 }
 window.avisoSerieSigue = function(){
   cerrarAviso_();
+  if(AP_MODO) return;
   _serieDistintaOk = true;
   $('btnAdd').onclick();
 };
@@ -1484,6 +1497,7 @@ function ventaRepetida_(cuerpo){
 
 window.finalizarVenta = function(conSeguro){
   $('modalSeguro').classList.remove('show');
+  if(AP_MODO){ _pendingVenta = null; return; }
   if(!_pendingVenta) return;
   const v = _pendingVenta; _pendingVenta = null;
   const item = { id:v.id, serie:v.serie, sku:v.sku, precio:v.precio,
@@ -1556,6 +1570,7 @@ const AP_MODO = (function(){
   return { id: id, accion: acc, volver: q.get('volver') || 'tablero.html#preventa' };
 })();
 let _apDatos = null;
+let _apGuardando = false;
 
 function apVolver(){ location.href = AP_MODO ? AP_MODO.volver : 'tablero.html'; }
 
@@ -1567,6 +1582,7 @@ async function apCargar(){
   // El botón de captura normal estorba aquí: se apaga para que no haya dos
   // caminos abiertos con el cliente enfrente.
   $('btnAdd').style.display = 'none';
+  $('btnAdd').disabled = true;
 
   const filas = await sbCallCS('apartados_lista', { p_token: GAS_TOKEN });
   const a = Array.isArray(filas)
@@ -1603,42 +1619,51 @@ async function apCargar(){
 }
 
 async function apEjecutar(){
-  if(!AP_MODO || !_apDatos) return;
+  if(!AP_MODO || !_apDatos || _apGuardando) return;
   const serie = $('serie').value.trim();
   if(!serie){ toast('Falta el número de serie', 'warn'); $('serie').focus(); return; }
 
   const btn = $('apModoBtn');
+  if(btn.disabled) return;
   const textoPrevio = btn.textContent;
+  _apGuardando = true;
   btn.disabled = true; btn.textContent = 'Guardando…';
 
-  const fn = AP_MODO.accion === 'entregar' ? 'apartado_entregar' : 'apartado_serie';
-  const args = { p_token: GAS_TOKEN, p_id: Number(AP_MODO.id), p_serie: serie };
-  // Quién entrega ≠ a quién se le acredita la venta. La venta va al asesor que
-  // hizo la preventa; esto guarda quién puso el equipo en manos del cliente.
-  if(AP_MODO.accion === 'entregar') args.p_quien = currentVend || '';
-  const d = await sbCallCS(fn, args, 12000);
+  let listo = false;
+  try{
+    const fn = AP_MODO.accion === 'entregar' ? 'apartado_entregar' : 'apartado_serie';
+    const args = { p_token: GAS_TOKEN, p_id: Number(AP_MODO.id), p_serie: serie };
+    // Quién entrega ≠ a quién se le acredita la venta. La venta va al asesor que
+    // hizo la preventa; esto guarda quién puso el equipo en manos del cliente.
+    if(AP_MODO.accion === 'entregar') args.p_quien = currentVend || '';
+    const d = await sbCallCS(fn, args, 12000);
 
-  btn.disabled = false; btn.textContent = textoPrevio;
+    if(!d){
+      // Sin cola de reintento a propósito: a diferencia de una captura, esto no
+      // se puede guardar "para después". Entregar es un acto físico y el asesor
+      // tiene que saber AHORA si quedó registrado o si no debe soltar el equipo.
+      toast('Sin conexión — NO se guardó. No entregues el equipo todavía.', 'warn');
+      return;
+    }
+    if(d.ok !== true){
+      toast('⚠ ' + (d.error || 'no se pudo guardar'), 'warn');
+      return;
+    }
 
-  if(!d){
-    // Sin cola de reintento a propósito: a diferencia de una captura, esto no
-    // se puede guardar "para después". Entregar es un acto físico y el asesor
-    // tiene que saber AHORA si quedó registrado o si no debe soltar el equipo.
-    toast('Sin conexión — NO se guardó. No entregues el equipo todavía.', 'warn');
-    return;
+    listo = true;
+    beep(); if('vibrate' in navigator) navigator.vibrate(60);
+    if(AP_MODO.accion === 'entregar'){
+      toast(d.ya_entregado ? 'Ya estaba entregado ✓' : '🎉 Entregado y registrado como venta', 'ok');
+    } else {
+      toast(d.repetida ? 'Ya estaba ligada ✓' : '📦 Serie ligada al cliente', 'ok');
+    }
+    setTimeout(apVolver, 1200);   // que alcance a leerse el mensaje
+  } finally {
+    if(!listo){
+      _apGuardando = false;
+      btn.disabled = false; btn.textContent = textoPrevio;
+    }
   }
-  if(d.ok !== true){
-    toast('⚠ ' + (d.error || 'no se pudo guardar'), 'warn');
-    return;
-  }
-
-  beep(); if('vibrate' in navigator) navigator.vibrate(60);
-  if(AP_MODO.accion === 'entregar'){
-    toast(d.ya_entregado ? 'Ya estaba entregado ✓' : '🎉 Entregado y registrado como venta', 'ok');
-  } else {
-    toast(d.repetida ? 'Ya estaba ligada ✓' : '📦 Serie ligada al cliente', 'ok');
-  }
-  setTimeout(apVolver, 1200);   // que alcance a leerse el mensaje
 }
 
 if(AP_MODO){
@@ -1749,7 +1774,9 @@ function aplicarProducto(hit){
     toast('🏷️ PROMO ' + (hit.s||''), 'ok');
   } else {
     setPromo(false);
-    toast('Producto reconocido ✓ ' + (hit.s||''), 'ok');
+    toast(px.precio ? ('Producto reconocido ✓ ' + (hit.s||''))
+                    : 'Producto reconocido · falta el precio: escríbelo antes de guardar',
+          px.precio ? 'ok' : 'warn');
   }
   setRecon(true);
 }
@@ -1904,7 +1931,11 @@ async function processImage(file){
        caza mirando la etiqueta. */
     const delTexto = /^ocr/.test(r.viaSerie || '');
     if(okSerie && okProd)  toast(delTexto ? 'Producto ✓ · serie leída del texto: compárala con la etiqueta' : 'Serie y producto leídos ✓', 'ok');
-    else if(okSerie)       toast(delTexto ? 'Serie leída del texto · compárala con la etiqueta' : 'Serie leída ✓', 'ok');
+    else if(okSerie){
+      if(AP_MODO) toast(delTexto ? 'Serie leída del texto · compárala con la etiqueta' : 'Serie leída ✓', 'ok');
+      else        toast(delTexto ? 'Serie leída del texto (compárala) · falta el producto: escanea el código o escribe el SKU'
+                                 : 'Serie leída · falta el producto: escanea el código o escribe el SKU', 'warn');
+    }
     else                   toast('Producto leído · falta la serie: acerca la cámara a su código y repite la foto', 'warn');
     return;
   }
@@ -2619,8 +2650,17 @@ async function copiarSerie(i){
   }
 }
 
-// Enter en serie = agregar rápido
-$('serie').addEventListener('keydown', e => { if(e.key==='Enter') $('btnAdd').click(); });
+// Enter en serie = agregar rápido (en modo apartado ejecuta el botón del apartado, nunca una venta normal)
+$('serie').addEventListener('keydown', e => {
+  if(e.key !== 'Enter') return;
+  if(AP_MODO){
+    if(e.preventDefault) e.preventDefault();
+    if(!_apDatos || _apGuardando || $('apModoBtn').disabled) return;
+    apEjecutar();
+    return;
+  }
+  $('btnAdd').click();
+});
 
 /* ---------- La captura a medias sobrevive al cambio de app ----------
    Es la pantalla donde más duele. El botón 📸 abre la cámara del SISTEMA, que
@@ -2635,15 +2675,21 @@ $('serie').addEventListener('keydown', e => { if(e.key==='Enter') $('btnAdd').cl
 const BKEY = 'odemas_captura_borrador';
 const BCAMPOS = ['serie','sku','precio','desc'];
 function guardarBorrador(){
+  /* En modo apartado el borrador de una captura normal ni se lee ni se toca
+     (26-dic-2026): si guardara aquí, la serie del cliente A quedaría pegada
+     en el apartado del cliente B o en una captura normal siguiente. */
+  if(AP_MODO) return;
   const d = { ts: Date.now() };
   BCAMPOS.forEach(f => d[f] = $(f).value);
   if(!BCAMPOS.some(f => (d[f]||'').trim())){ tirarBorrador(); return; }   // todo vacío: nada que recordar
   try{ localStorage.setItem(BKEY, JSON.stringify(d)); }catch(e){}   // cuota llena: manda la venta pendiente, no el borrador
 }
 function tirarBorrador(){
+  if(AP_MODO) return;
   try{ localStorage.removeItem(BKEY); }catch(e){}   // si no se puede borrar, caduca solo en 2 h
 }
 (function restaurarBorrador(){
+  if(AP_MODO) return;
   let d = null;
   try{ d = JSON.parse(localStorage.getItem(BKEY)||'null'); }catch(e){}   // borrador ilegible = sin borrador, se captura en blanco
   if(!d){ return; }

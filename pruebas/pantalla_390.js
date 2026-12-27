@@ -67,7 +67,7 @@ const SECCIONES = ['inicio', 'promo', 'apartados', 'eol', 'resurtir'];
 const CAPTURA = [
   ['quien',  'showGate()'],
   ['paso1',  'hideGate(); irPaso(1)'],
-  ['paso2',  "irPaso(2); aplicarProducto({ s:'100245689', d:'AUDIF IN EAR HW F-BUDS PRO 4 VD' }); $('serie').value = 'ABCDE12345678901'"],
+  ['paso2',  "irPaso(2); aplicarProducto({ s:'100245689', d:'AUDIF IN EAR HW F-BUDS PRO 4 VD', p:'2999' }); $('serie').value = 'ABCDE12345678901'"],
   ['seguro', "$('btnAdd').click()"],
 ];
 // Un equipo inventado para el horario (el repo es público).

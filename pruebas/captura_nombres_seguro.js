@@ -51,7 +51,7 @@ function abrir(conNombres, fetchFalso){
 
 /* Una venta completa: el catálogo autollena, se agrega, se contesta el seguro. */
 function venderUna(ent, conSeguro){
-  ent.correr(`irPaso(2); aplicarProducto({ s:'100245689', d:${JSON.stringify(CRUDA)} });
+  ent.correr(`irPaso(2); aplicarProducto({ s:'100245689', d:${JSON.stringify(CRUDA)}, p:'2999' });
               $('serie').value = 'ABCDE12345678901';`);
   const enPantalla = ent.el('descCliente').textContent;
   const enCampo = ent.el('desc').value;
@@ -170,7 +170,7 @@ function venderUna(ent, conSeguro){
     // Un segundo «Agregar» con el modal abierto no pisa la venta pendiente.
     const ent = abrir(true);
     if(!ent.err){
-      ent.correr(`irPaso(2); $('serie').value = 'SERIE-UNO'; $('btnAdd').onclick();`);
+      ent.correr(`irPaso(2); $('serie').value = 'SERIE-UNO'; $('sku').value = '100245689'; $('precio').value = '2999'; $('btnAdd').onclick();`);
       const id1 = ent.correr('_pendingVenta && _pendingVenta.id');
       ent.correr(`$('serie').value = 'SERIE-DOS'; $('btnAdd').onclick();`);
       const p = ent.correr('_pendingVenta');
