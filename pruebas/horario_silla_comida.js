@@ -164,6 +164,32 @@ const ok = (cond, msg) => { if (!cond) fallos.push(msg); };
      && cNorm[0].A3 === 'Com. 17:00 a 18:00',
      'comidas normales cambiaron: ' + JSON.stringify(cNorm[0]));
 
+  // ── 3b · Nadie come antes de cumplir 1 h de haber entrado (26-dic-2026) ──
+  // Con cierre 22 o 23, y con el compensado de gerencia que entra 14:30, la
+  // comida caía antes de la entrada o recién llegados.
+  for (const hClose of [21, 22, 23]) {
+    R('aplicarEquipo(' + JSON.stringify(equipoCon(2, { hClose })) + ');');
+    const et = 'odemas/' + hClose, arg = '';
+    const casos = [
+      { G1:'apertura', G2:'cierre',   A1:'cierre', A2:'cierre' },
+      { G1:'apertura', G2:'descanso', A1:'cierre', A2:'cierre' },
+      { G1:'apertura', G2:'cierre',   A1:'cierre', A2:'descanso' },
+      { G1:'doble',    G2:'descanso', A1:'cierre', A2:'descanso' },
+      { G1:'comp_apertura', G2:'comp_cierre', A1:'cierre',   A2:'descanso' },
+      { G1:'comp_apertura', G2:'comp_cierre', A1:'descanso', A2:'descanso' },
+    ];
+    for (const dia of casos) {
+      const co = R('calcularComidas(' + JSON.stringify(new Array(7).fill(dia)) + arg + ')')[0];
+      const gente = Object.keys(dia).filter(p => dia[p] !== 'descanso').map(p => ({ p, co: rango(co[p]),
+        sh: rango(R('infoTurno(' + JSON.stringify(p) + ', ' + JSON.stringify(dia[p]) + ', 0' + arg + ')').label) }));
+      const txt = et + ' ' + JSON.stringify(dia) + ' → ' + JSON.stringify(co);
+      for (const g of gente) {
+        ok(!!g.co && g.co[0] >= g.sh[0] + 60 && g.co[1] <= g.sh[1], 'comida de ' + g.p + ' fuera de lugar: ' + txt);
+      }
+      ok(new Set(gente.map(g => g.co && g.co[0])).size === gente.length, 'dos comen a la misma hora: ' + txt);
+    }
+  }
+
   // ── 4 · Consistencia: tabla, tarjeta y Excel oficial ──
   R('aplicarEquipo(' + JSON.stringify(equipoCon(2)) + ');');
   R(`fijarSesion({ store_id:"9999", nombre:"Prueba" }, { puedeEditar:true });`);

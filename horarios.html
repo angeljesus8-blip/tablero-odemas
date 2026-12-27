@@ -1392,8 +1392,11 @@ function calcularComidas(dias) {
       a.p.localeCompare(b.p)
     );
     const base = _H_OPEN + 3;
-    trabajadores.forEach(({ p }, i) => {
-      const h = base + i;
+    let previa = 0;
+    trabajadores.forEach(({ p, entrada }, i) => {
+      // Nadie come antes de cumplir 1 h de haber entrado; de uno en uno.
+      const h = Math.max(base + i, previa + 1, Math.ceil(entrada + 1));
+      previa = h;
       comidas[d][p] = `Com. ${fmtH(h)} a ${fmtH(h + 1)}`;
     });
   }
