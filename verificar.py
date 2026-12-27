@@ -1140,7 +1140,7 @@ def r_pruebas():
                'cea_varias_vigencias.js', 'cea_anio_inicio.js', 'cea_revision.js', 'cea_varias_promos.js', 'cea_muestras_verdes.js',
                'recarga_en_su_sitio.js', 'candado_token.js', 'login_limite.js', 'cambio_clave.js',
                'eol_cache.js', 'captura_promos_vacias.js', 'captura_foto_serie.js',
-               'captura_apartado_y_precio.js')
+               'captura_apartado_y_precio.js', 'horario_silla_comida.js')
 
     # La lista de arriba es explícita a propósito —así falta un archivo y se
     # nota—, pero eso deja el hueco contrario: una prueba escrita y no añadida
